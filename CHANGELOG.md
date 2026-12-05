@@ -1,3 +1,11 @@
+# 2.0.0-beta.5
+
+- Simpler submenus: an entry with its own `items` is a group, and tapping it opens its submenu. No `expand` action or `secondary` block is needed.
+- New card options `outer_background_color`, `outer_opacity`, `outer_radius`, `outer_item_size`, `outer_opening_angle`; per group `color` and the same `outer_*` keys.
+- Rebuilt visual editor: menu as a list with drag and drop, a separate view per entry, rarely used options under “More options”, Home Assistant's own selectors and panels, English and German labels.
+- Shared menus: choose “Shared file” to preview the entries of a `json_config` file, export a card's menu as a shared file, or copy a shared menu into a card.
+- Breaking for beta users: the card-wide outer ring (`secondary`, `open`, `swipe_to_expand`) and the `expand` action were removed. `items[].secondary` from beta.2–beta.4 is converted automatically.
+
 # 2.0.0-beta.4
 
 - Center outer menu buttons radially between the inner and outer disk boundaries, with equal clearance even for custom radii and sizes.

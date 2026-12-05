@@ -74,7 +74,7 @@ items:
       service: fan.turn_on
       service_data:
         entity_id: fan.living_room
-  # More items may be configured in v2
+  # In v2, an entry with its own items is a group with a submenu
 ```
 ### Options:
 
@@ -107,85 +107,59 @@ You can store the configuration in a JSON file to provide a global setup for all
 Any additional parameters provided will override the parameters from the JSON configuration.
 
 
-## Version 2: two concentric rings
+## Version 2: groups with a submenu
 
-Existing v1 YAML continues to work. The default bottom-right position, button and item sizes, primary disk expansion, 1–4 item coordinates, service calls, navigation and theme colors are retained. The second ring is opt-in. It expands **behind** the inner disk; both sets of actions remain accessible.
+Existing v1 YAML continues to work. The default bottom-right position, button and item sizes, the menu disk, 1–4 item coordinates, service calls, navigation and theme colors are unchanged.
 
-```yaml
-type: custom:circle-menu-card
-icon: mdi:menu
-items:
-  - icon: mdi:lightbulb
-    entity: light.living_room
-    action:
-      action: toggle
-  - icon: mdi:chevron-double-up
-    alt: More actions
-    action:
-      action: expand
-secondary:
-  open: manual
-  swipe_to_expand: true
-  menu_background_color: '#175579'
-  items:
-    - icon: mdi:home
-      action:
-        action: navigate
-        navigation_path: /lovelace/home
-    - icon: mdi:shield-home
-      action:
-        action: more-info
-        entity: alarm_control_panel.home
-```
-
-With `secondary.open: auto` (the default), both rings open with one tap. With `manual`, an `expand` action toggles the outer ring while the inner ring stays open. `swipe_to_expand: true` opens both rings by swiping inward from the main button, toward the center of the screen. All options are optional. Closing the main menu closes both rings.
-
-
-### An individual outer ring for each inner item
-
-In addition to the global `secondary` ring, every inner item can define its own independent `secondary` configuration. All ring styling, geometry, state rules and items are supported. The global ring remains optional and works as before.
+New in v2: an entry with its own `items` is a **group**. Tapping a group opens its submenu as a second ring around the menu; tapping it again closes the submenu, tapping another group switches to its submenu. Groups cannot be nested further.
 
 ```yaml
 type: custom:circle-menu-card
 items:
   - icon: mdi:lightbulb-group
     alt: Lights
-    secondary:
-      menu_background_color: '#85651b'
-      opacity: 0.75
-      radius: 200
-      items:
-        - icon: mdi:lightbulb
-          entity: light.living_room
-          action:
-            action: toggle
-        - icon: mdi:ceiling-light
-          entity: light.kitchen
-          action:
-            action: toggle
+    items:                      # a group: tapping opens this submenu
+      - icon: mdi:sofa
+        entity: light.living_room
+        tap_action:
+          action: toggle
+      - icon: mdi:ceiling-light
+        entity: light.kitchen
+        tap_action:
+          action: toggle
   - icon: mdi:music
     alt: Media
-    action:
-      action: expand
-    secondary:
-      menu_background_color: '#175579'
-      radius: 220
-      items:
-        - icon: mdi:play-pause
-          action:
-            action: perform-action
-            perform_action: media_player.media_play_pause
-            target:
-              entity_id: media_player.living_room
+    color: '#175579'            # optional: submenu color of this group
+    items:
+      - icon: mdi:play-pause
+        tap_action:
+          action: perform-action
+          perform_action: media_player.media_play_pause
+          target:
+            entity_id: media_player.living_room
+  - icon: mdi:home              # a plain entry
+    tap_action:
+      action: navigate
+      navigation_path: /lovelace/home
 ```
 
-Tap Lights or Media to open that item's own outer ring. Tapping the selected inner item again closes only the outer ring; tapping another replaces it directly. The inner buttons stay in place. Closing the whole menu resets the selection to the global ring (if configured).
+A group always opens its submenu on tap, so it has no `tap_action`; `hold_action` and `double_tap_action` remain available (for example `more-info` of the group's `entity`).
 
-If an item has no `action` or `tap_action`, its own ring opens on tap automatically. An explicitly configured action retains its meaning; use `action: { action: expand }` or assign expand to a hold or double-tap action to open the ring without replacing another gesture. An expand action on an inner item without its own ring still controls the global ring. An expand action on an outer item closes the current outer ring. Inactive groups cannot receive actions, and if a conditional inner item disappears its outer ring closes.
+### One shared menu for several dashboards
 
-The outer background has 80% opacity by default, leaving the inner ring and all buttons/icons unchanged. Set `opacity: 1` for an opaque background, or choose any number between 0 and 1. This option works on the global `secondary` and on each item's `secondary` independently.
+Store the menu in a JSON file in `/config/www/` and point every card to it with `json_config`. Keys set on the card itself (for example `position` or colors) override the file for that card only.
 
-The per-item ring supports `items`, `opacity`, `radius`, `item_size`, `opening_angle`, `menu_background_color`, `icon_color`, `item_background_color`, `item_active_color` and `positive_states`. Opening mode and swipe configuration belong to the global ring only. A third level is intentionally rejected. In the visual editor, choose **Add own outer ring** inside any inner item.
+```yaml
+type: custom:circle-menu-card
+json_config: /local/circle-menu.json
+position: bottom-left   # only on this dashboard
+```
+
+In the visual editor, choose **Shared file** as menu source to see the entries of the file. **Export as shared file** downloads the menu of a card as `circle-menu.json`, and **Copy entries into this card** turns a shared menu into a card-specific one. The editor cannot write to `/config/www/` itself; upload the exported file there (e.g. with the File editor add-on or Samba).
+
+### Visual editor
+
+The editor shows the menu as a list: drag entries to reorder them, open an entry to change its name, icon, entity and tap action, and move it into or out of a group. Hold and double-tap actions, colors, state overrides, conditions and badges are under **More options**. Position, button icon and colors are under **Appearance**; auto-close and close-after-action under **Behavior**. The editor is available in English and German.
 
 ### Additional card options
 
@@ -195,16 +169,24 @@ The per-item ring supports `items`, `opacity`, `radius`, `item_size`, `opening_a
 | `button_size`, `item_size` | Pixel diameters; defaults are 3.5em and 3em. |
 | `offset_x`, `offset_y` | Pixel distance from the selected screen edges; defaults to 1em. |
 | `radius` | Requested item center radius in pixels; default 7em. Increased automatically where needed to prevent overlap. |
-| `opening_angle` | Custom arc span in degrees, greater than 0 and at most 180. Without it, 1–4 items use the original coordinates; larger lists and the outer ring use an inward 80° span. |
+| `opening_angle` | Custom arc span in degrees, greater than 0 and at most 180. Without it, 1–4 items use the original coordinates; larger lists use an inward 80° span. |
+| `outer_background_color` | Color of all submenus; default: menu color. A group's `color` overrides it. |
+| `outer_opacity` | Opacity of the submenu background (0–1); default 0.8. Buttons and icons stay opaque. |
+| `outer_radius`, `outer_item_size`, `outer_opening_angle` | Geometry of the submenus. The radius is increased automatically so that the submenu buttons sit centered between both disk edges. |
 | `safe_area` | Opt-in iOS safe-area offsets, default false. |
 | `close_icon` | Default mdi:close. |
 | `close_on_action` | Close after successful item action, default false (v1 behavior). |
 | `haptic` | HA haptic feedback, false by default; true uses light, or supply an HA feedback type. |
 | `tap_action`, `hold_action`, `double_tap_action` | Optional actions on the main button. Default tap opens/closes the menu. Hold threshold 500 ms; double-tap window 260 ms. |
 | `item_background_color` | Optional default inactive item color. |
-| `secondary` | Optional outer ring: items, open, swipe_to_expand, opacity (default 0.8), radius, item_size, opening_angle, menu_background_color, icon_color, item_background_color, item_active_color, positive_states. |
 
-The outer ring radius is automatically increased enough to put its hit targets outside the inner disk. Its buttons are centered radially between the two disk edges, with equal clearance on both sides and at least the inner ring's minimum margin. The inner ring's geometry is unchanged. A larger number of items requires more screen space; on narrow displays, prefer a small number of frequently used inner actions and a compact outer ring. The card does not shrink touch targets or silently discard items to fit an arbitrarily large menu.
+A group accepts the same `outer_opacity`, `outer_radius`, `outer_item_size` and `outer_opening_angle` keys to override the card-wide values for its own submenu.
+
+### Upgrading from 2.0.0-beta.1 – beta.4
+
+- `items[].secondary` is converted automatically: its `items` become the group's `items`, `menu_background_color` becomes `color`, and `opacity`, `radius`, `item_size`, `opening_angle` become `outer_opacity`, `outer_radius`, `outer_item_size`, `outer_opening_angle`. Opening and saving the card in the visual editor stores the new format.
+- The `expand` action is no longer needed and has been removed.
+- The card-wide outer ring (top-level `secondary` with `open` and `swipe_to_expand`) has been removed. Move its entries into a group.
 
 ### Actions
 
@@ -219,7 +201,6 @@ Each item accepts the original `action` object, or `tap_action` (takes precedenc
 | `navigate` | `navigation_path`, optional `navigation_replace` |
 | `url` | HTTP(S) `url_path`, opens a new tab |
 | `menu` | Toggle the entire menu |
-| `expand` | Toggle the outer ring |
 | `none` | No action |
 
 An optional `confirmation` (boolean or object with text and user exemptions) uses a browser confirmation dialog. Haptic feedback is forwarded to Home Assistant; availability depends on the client. Actions and their failures use the connected HA instance; no additional dependencies or services are needed.
@@ -256,9 +237,9 @@ items:
 
 Conditions support `state` (`state` / `state_not`, optional attribute), `numeric_state` (above/below, optional attribute) and nested `and`, `or`, `not` groups. Top-level conditions are ANDed. Badges accept static text/numbers, `{entity, attribute}`, or `{entities, positive_states}`, plus `hide_zero`, `color`, `background_color`. State overrides can also set alt, icon_color and badge.
 
-### Editor and external configuration
+### External configuration details
 
-Use the visual editor to configure both rings, add/remove/reorder items, select icons/entities/actions via Home Assistant selectors (when available), choose colors, and enter advanced state/condition/badge configuration as JSON. YAML remains fully supported. When using `json_config`, inline top-level keys override the fetched JSON, including the entire `items` or `secondary` value; the editor changes inline configuration only. External JSON is fetched once per configured URL per card instance, with error handling and cancellation on reconfiguration/disconnect.
+When using `json_config`, inline top-level keys override the fetched JSON, including the entire `items` value. External JSON is fetched once per configured URL per card instance, with error handling and cancellation on reconfiguration/disconnect.
 
 ### Development and tests
 
@@ -271,7 +252,7 @@ python3 -m playwright install chromium webkit
 python3 tests/browser.py
 ```
 
-The browser suite compares v2 geometry with the original v1 source at commit `adee52fb1086c7f63b6f4a1b6408a972ace38cd3` and exercises both rings, actions, state, gestures, external JSON and editor behavior in Chromium and WebKit using a mocked HA interface. A running Home Assistant instance is not required by the automated suite.
+The browser suite compares v2 geometry with the original v1 source at commit `adee52fb1086c7f63b6f4a1b6408a972ace38cd3` and exercises groups and submenus, actions, state, gestures, external JSON and editor behavior in Chromium and WebKit using a mocked HA interface. A running Home Assistant instance is not required by the automated suite.
 
 ### Credits:
 - The Circle Menu Card is inspired by various circular menu implementations and is built as a custom Lovelace card for Home Assistant.
