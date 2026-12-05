@@ -1,10 +1,10 @@
 /* Circle Menu Card v2 — dependency-free, backward-compatible Home Assistant card. */
 (() => {
 'use strict';
-const VERSION = '2.0.0-beta.4';
+const VERSION = '2.0.0-beta.5';
 const POSITIVE_STATES = [true, 'true', 'on', 'open', 'active', 'detected', 'occupied', 'unlocked', 'home', 'above_horizon', 'ready'];
 const POSITIONS = ['bottom-right', 'bottom-left', 'top-right', 'top-left'];
-const ACTIONS = ['none', 'menu', 'expand', 'navigate', 'call-service', 'perform-action', 'toggle', 'more-info', 'url'];
+const ACTIONS = ['none', 'menu', 'navigate', 'call-service', 'perform-action', 'toggle', 'more-info', 'url'];
 const HA_ACTIONS = ['none', 'navigate', 'perform-action', 'toggle', 'more-info', 'url'];
 const CSS_TEXT = `
         .circular-menu {
@@ -183,44 +183,80 @@ const element = (tag, className, text) => {
   return node;
 };
 const emit = (target, type, detail) => target.dispatchEvent(new CustomEvent(type, { detail, bubbles: true, composed: true }));
+const NUMBER_KEYS = ['radius', 'item_size', 'button_size', 'opening_angle', 'outer_radius', 'outer_item_size', 'outer_opening_angle'];
+const GESTURES = ['action', 'tap_action', 'hold_action', 'double_tap_action'];
+const isGroup = item => record(item) && Array.isArray(item.items);
+const tapOf = item => item.tap_action || item.action;
+function checkAction(value, key, where) {
+  if (value === undefined) return;
+  if (!record(value)) throw new Error(where + key + ' must be an object');
+  if (value.action === 'expand') throw new Error('The "expand" action was removed in 2.0.0-beta.5 (' + where + key + '). Give the item its own "items" instead: a group opens its submenu when tapped.');
+  if (!ACTIONS.includes(value.action)) throw new Error('Unknown action "' + value.action + '" in ' + where + key);
+}
+function checkNumbers(scope, where) {
+  for (const key of NUMBER_KEYS) {
+    if (scope[key] !== undefined && (!positive(scope[key], 0) || (key.endsWith('opening_angle') && scope[key] > 180))) throw new Error('Invalid ' + where + key);
+  }
+  const opacity = scope.outer_opacity;
+  if (opacity !== undefined && (typeof opacity !== 'number' || !Number.isFinite(opacity) || opacity < 0 || opacity > 1)) throw new Error(where + 'outer_opacity must be a number between 0 and 1');
+}
+function validateItems(items, where, nested) {
+  if (items === undefined) return;
+  if (!Array.isArray(items)) throw new Error(where + 'items must be a list');
+  items.forEach((item, index) => {
+    const at = where + 'items[' + index + '].';
+    if (!record(item)) throw new Error('Each menu item must be an object (' + at.slice(0, -1) + ')');
+    if (item.secondary !== undefined) throw new Error(at + 'secondary must be an object with items');
+    if (item.positive_states !== undefined && !Array.isArray(item.positive_states)) throw new Error(at + 'positive_states must be a list');
+    if (item.conditions !== undefined && !Array.isArray(item.conditions)) throw new Error(at + 'conditions must be a list');
+    if (item.states !== undefined && !record(item.states)) throw new Error(at + 'states must be an object');
+    for (const key of GESTURES) checkAction(item[key], key, at);
+    if (item.items === undefined) return;
+    if (nested) throw new Error('Submenus cannot be nested (' + at + 'items). A group may only contain plain entries.');
+    const tap = tapOf(item);
+    if (tap && tap.action !== 'none') throw new Error('A group opens its submenu when tapped, so it cannot have its own tap action (' + at + 'tap_action). Use hold_action or double_tap_action instead.');
+    checkNumbers(item, at);
+    validateItems(item.items, at, true);
+  });
+}
 function validate(config) {
   if (!record(config)) throw new Error('Circle Menu Card: configuration must be an object');
   if (config.position !== undefined && !POSITIONS.includes(config.position)) throw new Error('Invalid position');
   if (config.json_config !== undefined && typeof config.json_config !== 'string') throw new Error('json_config must be a URL');
-  if (config.secondary !== undefined && !record(config.secondary)) throw new Error('secondary must be an object');
-  if (config.secondary?.open !== undefined && !['auto', 'manual'].includes(config.secondary.open)) throw new Error('secondary.open must be auto or manual');
-  const scopes = [config, config.secondary].filter(Boolean);
-  if (Array.isArray(config.items)) {
-    for (const item of config.items) {
-      if (!record(item) || item.secondary === undefined) continue;
-      if (!record(item.secondary)) throw new Error('Item secondary must be an object');
-      if (item.secondary.open !== undefined || item.secondary.swipe_to_expand !== undefined) throw new Error('Item secondary opens via the parent action; open/swipe_to_expand are global options');
-      scopes.push(item.secondary);
-    }
-  }
-  for (const scope of scopes) {
-    if (scope !== config && scope.opacity !== undefined && (typeof scope.opacity !== 'number' || !Number.isFinite(scope.opacity) || scope.opacity < 0 || scope.opacity > 1)) throw new Error('Outer ring opacity must be a number between 0 and 1');
-    if (scope.items !== undefined && !Array.isArray(scope.items)) throw new Error('items must be an array');
-    if (scope.positive_states !== undefined && !Array.isArray(scope.positive_states)) throw new Error('positive_states must be an array');
-    for (const key of ['radius', 'item_size', 'button_size', 'opening_angle']) {
-      if (scope[key] !== undefined && (!positive(scope[key], 0) || (key === 'opening_angle' && scope[key] > 180))) throw new Error('Invalid ' + key);
-    }
-    for (const item of scope.items || []) {
-      if (!record(item)) throw new Error('Each menu item must be an object');
-      if (scope !== config && item.secondary !== undefined) throw new Error('Only inner items can define a secondary ring');
-      if (item.positive_states !== undefined && !Array.isArray(item.positive_states)) throw new Error('Item positive_states must be an array');
-      if (item.conditions !== undefined && !Array.isArray(item.conditions)) throw new Error('Item conditions must be an array');
-      if (item.states !== undefined && !record(item.states)) throw new Error('Item states must be an object');
-      for (const key of ['action', 'tap_action', 'hold_action', 'double_tap_action']) {
-        if (item[key] !== undefined && (!record(item[key]) || !ACTIONS.includes(item[key].action))) throw new Error('Invalid item ' + key);
-      }
-    }
-  }
-  for (const key of ['tap_action', 'hold_action', 'double_tap_action']) {
-    if (config[key] !== undefined && (!record(config[key]) || !ACTIONS.includes(config[key].action))) throw new Error('Invalid ' + key);
-  }
+  if (config.secondary !== undefined) throw new Error('The global outer ring ("secondary") was removed in 2.0.0-beta.5. Move its entries into a group: an item with its own "items".');
+  if (config.positive_states !== undefined && !Array.isArray(config.positive_states)) throw new Error('positive_states must be a list');
+  checkNumbers(config, '');
+  validateItems(config.items, '', false);
+  for (const key of ['tap_action', 'hold_action', 'double_tap_action']) checkAction(config[key], key, '');
   return config;
 }
+// 2.0.0-beta.2–4 described submenus as items[].secondary. Convert them to groups.
+const RING_KEYS = { menu_background_color: 'color', opacity: 'outer_opacity', radius: 'outer_radius', item_size: 'outer_item_size', opening_angle: 'outer_opening_angle' };
+function withoutExpand(item) {
+  if (!record(item)) return item;
+  const next = { ...item };
+  for (const key of GESTURES) if (next[key]?.action === 'expand') delete next[key];
+  return next;
+}
+function migrate(config) {
+  if (!record(config) || !Array.isArray(config.items) || !config.items.some(item => record(item) && record(item.secondary))) return config;
+  console.warn('[Circle Menu Card] items[].secondary is deprecated and was converted to a group (items[].items). Save the card once to store the new format.');
+  return { ...config, items: config.items.map(item => {
+    if (!record(item) || !record(item.secondary)) return item;
+    const { secondary, ...rest } = item;
+    const group = withoutExpand(rest);
+    for (const [from, to] of Object.entries(RING_KEYS)) if (secondary[from] !== undefined && group[to] === undefined) group[to] = secondary[from];
+    group.items = Array.isArray(secondary.items) ? secondary.items.map(withoutExpand) : [];
+    return group;
+  }) };
+}
+function ringOptions(config, group) {
+  const pick = key => group?.['outer_' + key] ?? config['outer_' + key];
+  return { radius: pick('radius'), item_size: pick('item_size'), opening_angle: pick('opening_angle'),
+    opacity: pick('opacity') ?? 0.8, color: group?.color ?? config.outer_background_color };
+}
+const hexToRgb = value => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value) ? [1, 3, 5].map(i => parseInt(value.slice(i, i + 2), 16)) : undefined;
+const rgbToHex = value => Array.isArray(value) && value.length === 3 ? '#' + value.map(v => Math.max(0, Math.min(255, Math.round(Number(v) || 0))).toString(16).padStart(2, '0')).join('') : undefined;
 function angles(count, openingAngle) {
   if (!count) return [];
   // Preserve the exact v1 angles for every existing 1–4 item configuration.
@@ -296,6 +332,8 @@ function configureColors(node, config, mapping) {
   Object.entries(mapping).forEach(([key, variable]) => setVar(node, variable, config[key]));
 }
 
+
+const GROUP_TAP = { action: 'cm-group' };
 class CircleMenuCard extends HTMLElement {
   constructor() {
     super();
@@ -305,8 +343,7 @@ class CircleMenuCard extends HTMLElement {
     this._hass = null;
     this._entries = [];
     this._open = false;
-    this._outer = false;
-    this._outerScope = null;
+    this._group = null;
     this._timers = new Set();
     this._gestures = [];
     this._generation = 0;
@@ -339,8 +376,8 @@ class CircleMenuCard extends HTMLElement {
     this._clearTimers();
   }
   setConfig(config) {
-    validate(config);
-    const next = clone(config);
+    if (!record(config)) validate(config);
+    const next = validate(migrate(clone(config)));
     if (this._config && JSON.stringify(next) === JSON.stringify(this._config)) return;
     const previousUrl = this._config?.json_config;
     this._config = next;
@@ -363,7 +400,7 @@ class CircleMenuCard extends HTMLElement {
     try {
       const response = await fetch(this._config.json_config, { signal: controller.signal });
       if (!response.ok) throw new Error('HTTP ' + response.status);
-      const external = validate(await response.json());
+      const external = validate(migrate(await response.json()));
       if (generation !== this._generation) return;
       const merged = validate({ ...external, ...this._config });
       this._external = external;
@@ -393,59 +430,42 @@ class CircleMenuCard extends HTMLElement {
     }
   }
   _close() {
-    this._open = false; this._outer = false; this._hovering = false;
+    this._open = false; this._hovering = false;
     this._cancel(this._closeTimer); this._closeTimer = null;
     for (const cancel of this._gestures) cancel(false);
-    const fallback = this._localConfig.secondary || null;
-    if (this._outerScope !== fallback) {
-      this._outerScope = fallback; this._refresh();
-    } else this._syncOpen();
+    if (this._group) { this._group = null; this._refresh(); } else this._syncOpen();
   }
   _toggle() {
     if (this._open) { this._close(); return; }
-    this._open = true;
-    const fallback = this._localConfig.secondary || null;
-    this._selectOuter(fallback, Boolean(fallback && fallback.open !== 'manual'));
-  }
-  _selectOuter(scope, open) {
-    if (scope !== this._outerScope || !open) {
-      for (const entry of this._entries) {
-        if (entry.outer && (entry.scope !== scope || !open)) entry.cancelGesture?.();
-      }
-    }
-    this._outerScope = scope;
-    this._outer = Boolean(scope && open);
+    this._open = true; this._group = null;
     this._refresh(); this._resetCloseTimer();
   }
-  _expand(entry) {
-    // Inner item-specific rings override the global ring only for this action.
-    const scope = entry && !entry.outer && entry.item.secondary
-      ? entry.item.secondary
-      : (entry?.outer ? entry.scope : this._localConfig.secondary || this._outerScope);
-    if (!scope) return;
-    const open = !(this._outer && this._outerScope === scope);
+  // Tapping a group opens its submenu; tapping it again closes only the submenu.
+  _toggleGroup(group) {
     this._open = true;
-    this._selectOuter(scope, open);
+    const next = this._group === group ? null : group;
+    for (const entry of this._entries) if (entry.outer && entry.parent !== next) entry.cancelGesture?.();
+    this._group = next;
+    this._refresh(); this._resetCloseTimer();
   }
   _syncOpen() {
     if (!this._menu) return;
     this._menu.classList.toggle('active', this._open);
-    this._menu.classList.toggle('cm-outer-open', this._open && this._outer);
+    this._menu.classList.toggle('cm-outer-open', this._open && Boolean(this._group));
     this._button.setAttribute('aria-expanded', String(this._open));
     this._button.setAttribute('aria-label', this._open ? 'Close menu' : 'Open menu');
     for (const entry of this._entries) {
-      const accessible = this._open && (!entry.outer || this._outer) && !entry.node.hidden;
+      const accessible = this._open && !entry.node.hidden;
       entry.node.tabIndex = accessible ? 0 : -1;
       entry.node.setAttribute('aria-hidden', String(!accessible));
-      if (!entry.outer && entry.item.secondary) entry.node.setAttribute('aria-expanded', String(this._open && this._outer && this._outerScope === entry.item.secondary));
+      if (!entry.outer && isGroup(entry.item)) entry.node.setAttribute('aria-expanded', String(this._open && this._group === entry.item));
     }
   }
   _render() {
     this._clearTimers();
     for (const cancel of this._gestures) cancel();
-    this._gestures = []; this._open = false; this._outer = false; this._hovering = false;
+    this._gestures = []; this._open = false; this._group = null; this._hovering = false;
     const config = this._localConfig;
-    this._outerScope = config.secondary || null;
     const style = element('style', null, CSS_TEXT);
     this._menu = element('div', 'circular-menu');
     this._menu.id = 'circularMenu';
@@ -453,19 +473,17 @@ class CircleMenuCard extends HTMLElement {
     this._menu.classList.toggle('circular-menu-left', this._position.endsWith('left'));
     this._menu.classList.toggle('cm-top', this._position.startsWith('top'));
     this._menu.classList.toggle('cm-safe', config.safe_area === true);
-    this._menu.classList.toggle('cm-custom-size', config.button_size !== undefined || config.item_size !== undefined || config.secondary?.item_size !== undefined);
+    this._menu.classList.toggle('cm-custom-size', config.button_size !== undefined || config.item_size !== undefined || config.outer_item_size !== undefined);
     configureColors(this._menu, config, {
       button_color: '--cm-button-color', icon_color: '--cm-icon-color',
       menu_background_color: '--cm-menu-color', item_active_color: '--cm-item-active-color',
       item_background_color: '--cm-item-background',
     });
-    setVar(this._menu, '--cm-outer-color', config.secondary?.menu_background_color);
     setVar(this._menu, '--cm-offset-x', length(config.offset_x));
     setVar(this._menu, '--cm-offset-y', length(config.offset_y));
     setVar(this._menu, '--cm-button-size', length(config.button_size));
     this._button = element('a', 'floating-btn');
     this._button.setAttribute('role', 'button'); this._button.tabIndex = 0;
-    if (config.secondary?.swipe_to_expand === true) this._button.style.touchAction = 'none';
     const icon = element('ha-icon', 'icon');
     icon.setAttribute('icon', config.icon || 'mdi:menu');
     const closeIcon = element('ha-icon', 'close');
@@ -478,12 +496,12 @@ class CircleMenuCard extends HTMLElement {
     this._errorNode.setAttribute('role', 'alert'); this._errorNode.hidden = true;
     this.shadowRoot.replaceChildren(style, this._menu, this._errorNode);
     this._entries = [];
-    const outerScopes = [config.secondary, ...(config.items || []).map(item => item.secondary)].filter(Boolean);
-    for (const scope of outerScopes) {
-      (scope.items || []).forEach((item, index) => this._addItem(item, scope, true, index));
+    const items = config.items || [];
+    for (const group of items.filter(isGroup)) {
+      group.items.forEach((item, index) => this._addItem(item, true, group, index));
     }
-    (config.items || []).forEach((item, index) => this._addItem(item, config, false, index));
-    this._bindGesture(this._button, config, action => this._runAction(action || { action: 'menu' }, config, true), config.secondary?.swipe_to_expand === true);
+    items.forEach((item, index) => this._addItem(item, false, null, index));
+    this._bindGesture(this._button, config, action => this._runAction(action || { action: 'menu' }, null));
     this._wrapper.addEventListener('pointerenter', event => {
       if (event.pointerType !== 'mouse') return;
       this._hovering = true; this._resetCloseTimer();
@@ -495,23 +513,22 @@ class CircleMenuCard extends HTMLElement {
     this._menu.addEventListener('click', event => event.stopPropagation());
     this._refresh();
   }
-  _addItem(item, scope, outer, index) {
+  _addItem(item, outer, parent, index) {
     const node = element('div', 'menu-item' + (outer ? ' cm-outer' : ''));
     node.setAttribute('role', 'button');
     const icon = element('ha-icon');
     const badge = element('span', 'cm-badge'); badge.hidden = true;
     node.append(icon, badge);
-    const entry = { node, icon, badge, item, scope, outer, index };
+    const entry = { node, icon, badge, item, outer, parent, index };
     this._entries.push(entry);
     this._wrapper.append(node);
-    const gestures = !outer && item.secondary && !item.tap_action && !item.action
-      ? { ...item, action: { action: 'expand' } } : item;
-    if (outer && scope !== this._localConfig.secondary && scope.item_size !== undefined) node.classList.add('cm-context-size');
-    entry.cancelGesture = this._bindGesture(node, gestures, action => this._runAction(action, item, false));
+    const gestures = isGroup(item) ? { ...item, action: undefined, tap_action: GROUP_TAP } : item;
+    if (outer && parent.outer_item_size !== undefined) node.classList.add('cm-context-size');
+    entry.cancelGesture = this._bindGesture(node, gestures, action => this._runAction(action, entry));
   }
-  _bindGesture(node, config, run, swipe = false) {
+  _bindGesture(node, config, run) {
     let holdTimer = null, tapTimer = null, start = null, held = false, suppress = false;
-    const tap = config.tap_action || config.action;
+    const tap = tapOf(config);
     const hold = config.hold_action;
     const double = config.double_tap_action;
     const cancelHold = () => { this._cancel(holdTimer); holdTimer = null; start = null; };
@@ -523,7 +540,6 @@ class CircleMenuCard extends HTMLElement {
     node.addEventListener('pointerdown', event => {
       if (event.button !== 0 || !event.isPrimary) return;
       cancelHold(); held = false; suppress = false; start = [event.clientX, event.clientY];
-      if (swipe && node.setPointerCapture) { try { node.setPointerCapture(event.pointerId); } catch (_) { /* Synthetic pointer events have no active capture. */ } }
       if (hold && hold.action !== 'none') {
         holdTimer = this._later(() => {
           holdTimer = null; held = true;
@@ -534,19 +550,9 @@ class CircleMenuCard extends HTMLElement {
     });
     node.addEventListener('pointermove', event => {
       if (!start) return;
-      const dx = event.clientX - start[0], dy = event.clientY - start[1];
-      if (Math.hypot(dx, dy) <= 12) return;
-      suppress = true;
+      if (Math.hypot(event.clientX - start[0], event.clientY - start[1]) <= 12) return;
+      suppress = true; start = null;
       this._cancel(holdTimer); holdTimer = null;
-      if (swipe) {
-        const inwardX = dx * (this._position.endsWith('left') ? 1 : -1);
-        const inwardY = dy * (this._position.startsWith('top') ? 1 : -1);
-        if ((inwardX + inwardY) / Math.SQRT2 >= 30) {
-          this._cancel(tapTimer); tapTimer = null; start = null;
-          this._open = true;
-          this._selectOuter(this._localConfig.secondary || null, true);
-        }
-      } else start = null;
     });
     node.addEventListener('pointerup', cancelHold);
     node.addEventListener('pointercancel', () => { suppress = true; cancelHold(); });
@@ -569,12 +575,13 @@ class CircleMenuCard extends HTMLElement {
     });
     return cancel;
   }
-  async _runAction(action, item, main) {
+  async _runAction(action, entry) {
     if (!action || !this.isConnected) return;
     if (action.action === 'none') return;
-    const entry = main ? null : this._entries.find(entry => entry.item === item);
-    if (!main && (!entry || entry.node.hidden || !this._open || (entry.outer && (!this._outer || entry.scope !== this._outerScope)))) return;
+    if (entry && (entry.node.hidden || !this._open || (entry.outer && entry.parent !== this._group))) return;
+    const item = entry ? entry.item : this._localConfig;
     try {
+      if (action.action === 'cm-group') { this._toggleGroup(item); return; }
       if (action.confirmation) {
         const confirmation = action.confirmation;
         const exempt = record(confirmation) && list(confirmation.exemptions).some(value => value.user === this._hass?.user?.id);
@@ -584,7 +591,6 @@ class CircleMenuCard extends HTMLElement {
       if (feedback) emit(this, 'haptic', feedback === true ? 'light' : feedback);
       switch (action.action) {
         case 'menu': this._toggle(); return;
-        case 'expand': this._expand(entry); return;
         case 'navigate': {
           if (!action.navigation_path) throw new Error('navigation_path is required');
           const url = new URL(action.navigation_path, location.href);
@@ -626,7 +632,7 @@ class CircleMenuCard extends HTMLElement {
         }
         default: throw new Error('Unsupported action: ' + action.action);
       }
-      if (entry?.outer && (entry.scope !== this._outerScope || !this._outer)) return;
+      if (entry?.outer && entry.parent !== this._group) return;
       if (item.close_on_action ?? this._localConfig.close_on_action) this._close();
       else this._resetCloseTimer();
     } catch (error) {
@@ -646,21 +652,26 @@ class CircleMenuCard extends HTMLElement {
   _refresh() {
     if (!this._menu) return;
     const states = this._hass?.states || {};
+    const visible = item => (item.conditions || []).every(condition => matches(condition, states));
+    // A group that disappears (conditions) closes its submenu.
+    if (this._group && !(visible(this._group) && this._entries.some(entry => !entry.outer && entry.item === this._group))) {
+      for (const entry of this._entries) if (entry.outer) entry.cancelGesture?.();
+      this._group = null;
+    }
     for (const entry of this._entries) {
-      const { item, scope, node, icon, badge } = entry;
+      const { item, node, icon, badge } = entry;
       const ids = entityIds(item);
-      const positives = item.positive_states || scope.positive_states || this._localConfig.positive_states || POSITIVE_STATES;
+      const positives = item.positive_states || this._localConfig.positive_states || POSITIVE_STATES;
       const state = states[ids[0]]?.state;
       const override = state !== undefined && own(item.states || {}, state) && record(item.states[state]) ? item.states[state] : {};
-      node.hidden = (entry.outer && scope !== this._outerScope) ||
-        !(item.conditions || []).every(condition => matches(condition, states));
+      node.hidden = (entry.outer && entry.parent !== this._group) || !visible(item);
       node.classList.toggle('active', ids.some(id => positives.includes(states[id]?.state)));
       node.title = override.alt || item.alt || 'Item ' + (entry.index + 1);
       node.setAttribute('aria-label', node.title);
-      icon.setAttribute('icon', override.icon || item.icon || states[ids[0]]?.attributes?.icon || 'mdi:circle-outline');
-      setVar(node, '--cm-item-icon-color', override.icon_color ?? item.icon_color ?? (entry.outer ? scope.icon_color : undefined));
-      setVar(node, '--cm-item-background', override.background_color ?? item.background_color ?? scope.item_background_color);
-      setVar(node, '--cm-active-color', override.background_color ?? item.active_color ?? scope.item_active_color);
+      icon.setAttribute('icon', override.icon || item.icon || states[ids[0]]?.attributes?.icon || (isGroup(item) ? 'mdi:dots-horizontal' : 'mdi:circle-outline'));
+      setVar(node, '--cm-item-icon-color', override.icon_color ?? item.icon_color);
+      setVar(node, '--cm-item-background', override.background_color ?? item.background_color);
+      setVar(node, '--cm-active-color', override.background_color ?? item.active_color);
       const badgeConfig = own(override, 'badge') ? override.badge : item.badge;
       const value = badgeValue(badgeConfig, states, positives);
       badge.hidden = value === undefined || value === null || value === false || value === '' || (record(badgeConfig) && badgeConfig.hide_zero && Number(value) === 0);
@@ -668,14 +679,9 @@ class CircleMenuCard extends HTMLElement {
       setVar(node, '--cm-badge-color', record(badgeConfig) ? badgeConfig.color : undefined);
       setVar(node, '--cm-badge-background', record(badgeConfig) ? badgeConfig.background_color : undefined);
     }
-    // If a conditional parent disappears, its outer ring must no longer be actionable.
-    const parent = this._entries.find(entry => !entry.outer && entry.item.secondary && entry.item.secondary === this._outerScope);
-    if (parent?.node.hidden) {
-      this._selectOuter(this._localConfig.secondary || null, false);
-      return;
-    }
-    setVar(this._menu, '--cm-outer-color', this._outerScope?.menu_background_color);
-    setVar(this._menu, '--cm-outer-opacity', this._outerScope?.opacity ?? 0.8);
+    const ring = ringOptions(this._localConfig, this._group);
+    setVar(this._menu, '--cm-outer-color', ring.color);
+    setVar(this._menu, '--cm-outer-opacity', ring.opacity);
     this._layout(); this._syncOpen();
   }
   _layout() {
@@ -684,7 +690,8 @@ class CircleMenuCard extends HTMLElement {
     const font = parseFloat(getComputedStyle(this._menu).fontSize) || 16;
     const button = positive(config.button_size, 3.5 * font);
     const diameter = positive(config.item_size, 3 * font);
-    const outerDiameter = positive(this._outerScope?.item_size, diameter);
+    const ring = ringOptions(config, this._group);
+    const outerDiameter = positive(ring.item_size, diameter);
     const inner = this._entries.filter(entry => !entry.outer && !entry.node.hidden);
     const outer = this._entries.filter(entry => entry.outer && !entry.node.hidden);
     const first = layout(inner.length, config, 7 * font, diameter, config.item_size === undefined);
@@ -692,24 +699,21 @@ class CircleMenuCard extends HTMLElement {
     const firstEdge = Math.max(button / 2, first.radius + diameter / 2 + innerMargin);
     // Use the inner ring's margin as the minimum clearance on BOTH sides of the outer buttons.
     const outerMinimum = firstEdge + outerDiameter / 2 + innerMargin;
-    const outerScope = { opening_angle: 80, ...(this._outerScope || {}) };
-    const second = layout(outer.length, { ...outerScope, radius: Math.max(positive(outerScope.radius, 11.5 * font), outerMinimum) }, outerMinimum, outerDiameter, false);
+    const outerScope = { opening_angle: ring.opening_angle ?? 80, radius: Math.max(positive(ring.radius, 11.5 * font), outerMinimum) };
+    const second = layout(outer.length, outerScope, outerMinimum, outerDiameter, false);
     // The button center is exactly halfway between the two concentric disk edges.
-    // This also holds when a custom radius or item spacing requires a wider ring.
     const secondEdge = 2 * second.radius - firstEdge;
     setVar(this._menu, '--cm-inner-scale', firstEdge * 2 / button);
     setVar(this._menu, '--cm-outer-scale', secondEdge * 2 / button);
-    for (const [entries, ring, size] of [[inner, first, diameter], [outer, second, outerDiameter]]) {
+    for (const [entries, placement, size] of [[inner, first, diameter], [outer, second, outerDiameter]]) {
       entries.forEach((entry, index) => {
-        const angle = ring.values[index] * Math.PI / 180;
-        const x = ring.radius * Math.cos(angle) * (this._position.endsWith('left') ? 1 : -1);
-        const y = ring.radius * Math.sin(angle) * (this._position.startsWith('top') ? -1 : 1);
+        const angle = placement.values[index] * Math.PI / 180;
+        const x = placement.radius * Math.cos(angle) * (this._position.endsWith('left') ? 1 : -1);
+        const y = placement.radius * Math.sin(angle) * (this._position.startsWith('top') ? -1 : 1);
         setVar(entry.node, '--x', x + 'px'); setVar(entry.node, '--y', y + 'px');
-        if (entry.outer) {
-          // Center the outer hit target on the actual disk origin, not the legacy .2em offset.
-          setVar(entry.node, '--cm-item-offset', (button - size) / 2 + 'px');
-        }
-        if (config.button_size !== undefined || config.item_size !== undefined || entry.scope.item_size !== undefined) {
+        // Center the outer hit target on the actual disk origin, not the legacy .2em offset.
+        if (entry.outer) setVar(entry.node, '--cm-item-offset', (button - size) / 2 + 'px');
+        if (config.button_size !== undefined || config.item_size !== undefined || (entry.outer && ring.item_size !== undefined)) {
           setVar(entry.node, '--cm-item-size', size + 'px');
           if (!entry.outer) setVar(entry.node, '--cm-item-offset', (button - size) / 2 - .05 * font + 'px');
         }
@@ -718,184 +722,636 @@ class CircleMenuCard extends HTMLElement {
   }
   getCardSize() { return 0; }
   static getStubConfig() {
-    return { left: false, icon: 'mdi:menu', items: [{ icon: 'mdi:lightbulb', alt: 'Light Control', action: { action: 'call-service', service: 'light.turn_on', service_data: { entity_id: 'light.living_room' } } }] };
+    return { icon: 'mdi:menu', items: [{ icon: 'mdi:home', alt: 'Home', tap_action: { action: 'navigate', navigation_path: '/lovelace/0' } }] };
   }
   static getConfigElement() { return document.createElement('circle-menu-card-editor'); }
 }
 
+const TEXT = {
+  en: {
+    source: 'Menu source', own: 'This card', global: 'Shared file',
+    ownHelp: 'The entries are stored in this card.',
+    globalHelp: 'Load the menu from a JSON file, so several dashboards share one menu.',
+    url: 'File URL', urlHelp: 'e.g. /local/circle-menu.json (the file is stored in /config/www/)',
+    loading: 'Loading the file…', loadError: 'The file could not be loaded: {0}', retry: 'Try again',
+    enterUrl: 'Enter the URL of the shared file.', preview: 'Entries in the file',
+    adopt: 'Copy entries into this card', adoptHelp: 'Use the file as a starting point and change the entries for this card only.',
+    overrideWarn: 'This card has its own entries. They replace the entries of the file.', removeOverride: 'Use entries from the file',
+    entries: 'Entries', noEntries: 'No entries yet.', addItem: 'Add entry', addGroup: 'Add group', addChild: 'Add entry',
+    export: 'Export as shared file', exportHelp: 'Downloads circle-menu.json. Store it in /config/www/ and choose “Shared file” on your other dashboards.',
+    groupCount: '{0} entries', groupCountOne: '1 entry', groupEmpty: 'Group · empty',
+    edit: 'Edit', remove: 'Remove', moveUp: 'Move up', moveDown: 'Move down', back: 'Back', drag: 'Drag to reorder',
+    entry: 'Entry', group: 'Group', groupHint: 'Tapping a group opens its submenu with the entries below it.',
+    icon: 'Icon', name: 'Name', entity: 'Entity (optional)', entityHelp: 'Highlights the entry while the entity is on.',
+    tap: 'Tap action', hold: 'Hold action', double: 'Double-tap action',
+    location: 'Show in', mainLevel: 'Main menu', inGroup: 'Group “{0}”',
+    subColor: 'Submenu color', reset: 'Reset to default', default: 'Default',
+    more: 'More options', iconColor: 'Icon color', background: 'Background color', activeColor: 'Color when on',
+    closeOnAction: 'Close the menu after this action', inherit: 'Like the card', yes: 'Yes', no: 'No',
+    states: 'Different look per state (YAML)', conditions: 'Show only when (YAML)', badge: 'Badge (YAML)',
+    appearance: 'Appearance', appearanceGlobal: 'Appearance on this dashboard',
+    appearanceGlobalHelp: 'These settings override the shared file for this card only.',
+    position: 'Position', 'bottom-right': 'Bottom right', 'bottom-left': 'Bottom left', 'top-right': 'Top right', 'top-left': 'Top left',
+    mainIcon: 'Button icon', buttonColor: 'Button color', menuColor: 'Menu color', outerColor: 'Submenu color',
+    behavior: 'Behavior', autoClose: 'Close automatically after', autoCloseHelp: 'Seconds. Leave empty to keep the menu open.',
+    closeAfter: 'Close the menu after an action', deleteItem: 'Delete entry', deleteGroup: 'Delete group',
+    action: { none: 'No action', toggle: 'Toggle', 'more-info': 'Show details', navigate: 'Opens {0}', url: 'Opens a link',
+      'perform-action': 'Runs {0}', 'call-service': 'Runs {0}', menu: 'Opens/closes the menu' },
+  },
+  de: {
+    source: 'Menü-Quelle', own: 'Diese Karte', global: 'Gemeinsame Datei',
+    ownHelp: 'Die Einträge werden in dieser Karte gespeichert.',
+    globalHelp: 'Das Menü wird aus einer JSON-Datei geladen. So nutzen mehrere Dashboards dasselbe Menü.',
+    url: 'Datei-URL', urlHelp: 'z. B. /local/circle-menu.json (die Datei liegt in /config/www/)',
+    loading: 'Datei wird geladen …', loadError: 'Die Datei konnte nicht geladen werden: {0}', retry: 'Erneut versuchen',
+    enterUrl: 'Gib die URL der gemeinsamen Datei ein.', preview: 'Einträge aus der Datei',
+    adopt: 'Einträge in diese Karte übernehmen', adoptHelp: 'Die Datei dient als Vorlage, die Einträge gelten dann nur für diese Karte.',
+    overrideWarn: 'Diese Karte hat eigene Einträge. Sie ersetzen die Einträge aus der Datei.', removeOverride: 'Einträge aus der Datei verwenden',
+    entries: 'Einträge', noEntries: 'Noch keine Einträge.', addItem: 'Eintrag hinzufügen', addGroup: 'Gruppe hinzufügen', addChild: 'Eintrag hinzufügen',
+    export: 'Als gemeinsame Datei exportieren', exportHelp: 'Lädt circle-menu.json herunter. Lege sie in /config/www/ ab und wähle auf den anderen Dashboards „Gemeinsame Datei“.',
+    groupCount: '{0} Einträge', groupCountOne: '1 Eintrag', groupEmpty: 'Gruppe · leer',
+    edit: 'Bearbeiten', remove: 'Entfernen', moveUp: 'Nach oben', moveDown: 'Nach unten', back: 'Zurück', drag: 'Zum Sortieren ziehen',
+    entry: 'Eintrag', group: 'Gruppe', groupHint: 'Ein Tippen auf die Gruppe öffnet ihr Untermenü mit den Einträgen darunter.',
+    icon: 'Icon', name: 'Name', entity: 'Entität (optional)', entityHelp: 'Der Eintrag wird hervorgehoben, solange die Entität an ist.',
+    tap: 'Aktion beim Tippen', hold: 'Aktion beim Halten', double: 'Aktion beim Doppeltippen',
+    location: 'Anzeigen in', mainLevel: 'Hauptmenü', inGroup: 'Gruppe „{0}“',
+    subColor: 'Farbe des Untermenüs', reset: 'Auf Standard zurücksetzen', default: 'Standard',
+    more: 'Weitere Optionen', iconColor: 'Icon-Farbe', background: 'Hintergrundfarbe', activeColor: 'Farbe, wenn an',
+    closeOnAction: 'Menü nach dieser Aktion schließen', inherit: 'Wie die Karte', yes: 'Ja', no: 'Nein',
+    states: 'Aussehen je Zustand (YAML)', conditions: 'Nur anzeigen, wenn (YAML)', badge: 'Badge (YAML)',
+    appearance: 'Darstellung', appearanceGlobal: 'Darstellung auf diesem Dashboard',
+    appearanceGlobalHelp: 'Diese Einstellungen überschreiben die gemeinsame Datei nur für diese Karte.',
+    position: 'Position', 'bottom-right': 'Unten rechts', 'bottom-left': 'Unten links', 'top-right': 'Oben rechts', 'top-left': 'Oben links',
+    mainIcon: 'Icon des Buttons', buttonColor: 'Buttonfarbe', menuColor: 'Menüfarbe', outerColor: 'Farbe der Untermenüs',
+    behavior: 'Verhalten', autoClose: 'Automatisch schließen nach', autoCloseHelp: 'Sekunden. Leer lassen, damit das Menü offen bleibt.',
+    closeAfter: 'Menü nach einer Aktion schließen', deleteItem: 'Eintrag löschen', deleteGroup: 'Gruppe löschen',
+    action: { none: 'Keine Aktion', toggle: 'Umschalten', 'more-info': 'Zeigt Details', navigate: 'Öffnet {0}', url: 'Öffnet einen Link',
+      'perform-action': 'Führt {0} aus', 'call-service': 'Führt {0} aus', menu: 'Öffnet/schließt das Menü' },
+  },
+};
+const EDITOR_CSS = `
+:host{display:block}
+.editor{display:flex;flex-direction:column;gap:20px}
+.section{display:flex;flex-direction:column;gap:10px}
+.title{font-size:16px;font-weight:500;color:var(--primary-text-color)}
+.hint{margin:0;font-size:13px;line-height:1.45;color:var(--secondary-text-color)}
+.segmented{display:flex;border:1px solid var(--divider-color);border-radius:20px;overflow:hidden}
+.segmented button{flex:1;min-height:40px;padding:0 12px;border:0;background:none;color:var(--primary-text-color);font:inherit;font-weight:500;cursor:pointer}
+.segmented button+button{border-left:1px solid var(--divider-color)}
+.segmented button.selected{background:var(--primary-color);color:var(--text-primary-color,#fff)}
+.list{display:flex;flex-direction:column}
+.row{display:flex;align-items:center;gap:12px;min-height:56px}
+.handle{flex:none;cursor:grab;color:var(--secondary-text-color);padding:4px}
+.row-icon{flex:none;width:40px;height:40px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--secondary-background-color,rgba(127,127,127,.15));color:var(--primary-text-color)}
+.row-icon.group{background:var(--primary-color);color:var(--text-primary-color,#fff)}
+.row-text{flex:1;min-width:0;cursor:pointer;outline:0}
+.row-text:focus-visible .primary{text-decoration:underline}
+.primary,.secondary{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.primary{color:var(--primary-text-color)}
+.secondary{font-size:12px;color:var(--secondary-text-color)}
+.children{margin:0 0 8px 19px;padding-left:20px;border-left:2px solid var(--divider-color)}
+.children .row{min-height:48px}
+.children .row-icon{width:32px;height:32px}
+.actions{display:flex;flex-wrap:wrap;gap:8px}
+.text-btn{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:0 14px;border-radius:18px;border:1px solid var(--divider-color);background:none;color:var(--primary-color);font:inherit;font-size:14px;font-weight:500;cursor:pointer}
+.text-btn.plain{border-color:transparent;padding:0 8px}
+.text-btn:hover{background:rgba(var(--rgb-primary-color,3,169,244),.08)}
+.text-btn.danger{color:var(--error-color,#db4437)}
+.text-btn ha-icon{--mdc-icon-size:18px}
+.icon-btn{flex:none;display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;border:0;border-radius:50%;background:none;color:var(--secondary-text-color);cursor:pointer}
+.icon-btn:hover{background:rgba(127,127,127,.12)}
+ha-icon-button{flex:none;color:var(--secondary-text-color)}
+.field{display:flex;flex-direction:column;gap:4px}
+.field ha-selector{display:block}
+.color{display:flex;align-items:center;gap:12px;min-height:48px}
+.color-text{flex:1;min-width:0}
+.swatch{flex:none;position:relative;width:32px;height:32px;border-radius:50%;border:1px solid var(--divider-color);box-sizing:border-box;cursor:pointer;overflow:hidden}
+.swatch.empty{background:repeating-linear-gradient(45deg,transparent 0 4px,var(--divider-color) 4px 5px)}
+.swatch input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;border:0;padding:0}
+.swatch:focus-within{outline:2px solid var(--primary-color);outline-offset:2px}
+.panel-body{display:flex;flex-direction:column;gap:14px;padding:8px 12px 14px}
+ha-expansion-panel .panel-body{padding:8px 0 12px}
+details.panel{border:1px solid var(--divider-color);border-radius:12px}
+details.panel>summary{padding:12px;font-weight:500;cursor:pointer}
+.header{display:flex;align-items:center;gap:4px;margin:-4px 0 -6px -8px}
+.header .title{font-size:18px}
+.notice{padding:12px;border-radius:12px;font-size:13px;line-height:1.45;background:rgba(var(--rgb-warning-color,255,166,0),.15);color:var(--primary-text-color)}
+.problem{color:var(--error-color,#db4437)}
+.error{padding:12px;border-radius:12px;background:rgba(var(--rgb-error-color,219,68,55),.12);color:var(--error-color,#db4437)}
+.error:empty{display:none}
+label.field>span{font-size:13px;color:var(--secondary-text-color)}
+label.field input:not([type=checkbox]),label.field select,label.field textarea{font:inherit;color:var(--primary-text-color);background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:6px;padding:8px;box-sizing:border-box;width:100%}
+label.field input[type=checkbox]{align-self:start}
+small.helper{font-size:12px;color:var(--secondary-text-color)}
+`;
+// Load the editor building blocks Home Assistant only loads on demand (selectors, sortable list).
+let haElements;
+function loadHaElements() {
+  haElements ||= (async () => {
+    try {
+      const helpers = await window.loadCardHelpers?.();
+      const card = await helpers?.createCardElement({ type: 'entities', entities: [] });
+      await card?.constructor?.getConfigElement?.();
+    } catch (_) { /* Optional: the editor falls back to plain inputs. */ }
+  })();
+  return haElements;
+}
 class CircleMenuCardEditor extends HTMLElement {
-  constructor() { super(); this.attachShadow({ mode: 'open' }); }
+  constructor() {
+    super();
+    this.attachShadow({ mode: 'open' });
+    this._view = null;
+    this._mode = null;
+    this._panels = new Set();
+    this._remote = new Map();
+  }
   set hass(hass) {
+    const first = !this._hass;
     this._hass = hass;
     for (const selector of this.shadowRoot.querySelectorAll('ha-selector')) selector.hass = hass;
+    if (first && this._config) this._render();
   }
   setConfig(config) {
-    if (this._config && JSON.stringify(config) === JSON.stringify(this._config)) return;
-    this._config = clone(config);
+    // Invalid YAML makes Home Assistant show the code editor with this message.
+    const next = validate(record(config) ? migrate(clone(config)) : config);
+    if (this._config && JSON.stringify(next) === JSON.stringify(this._config)) return;
+    this._config = next;
+    if (this._view && !record(this._value(this._view))) this._view = null;
     this._render();
+    // Store submenus converted from the beta syntax in the new format.
+    if (record(config) && next !== config && JSON.stringify(next) !== JSON.stringify(config)) {
+      Promise.resolve().then(() => emit(this, 'config-changed', { config: clone(this._config) }));
+    }
   }
   connectedCallback() {
     if (this._config) this._render();
-    if (!customElements.get('ha-selector')) {
-      customElements.whenDefined('ha-selector').then(() => { if (this.isConnected && this._config) this._render(); });
+    loadHaElements();
+    for (const name of ['ha-selector', 'ha-sortable', 'ha-expansion-panel', 'ha-icon-button']) {
+      if (!customElements.get(name)) {
+        customElements.whenDefined(name).then(() => { if (this.isConnected && this._config) this._render(); });
+      }
     }
   }
-  _change(path, value, rebuild = false) {
-    const next = clone(this._config);
-    let target = next;
-    for (const key of path.slice(0, -1)) target = target[key];
-    const key = path[path.length - 1];
-    if (value === undefined || value === '') delete target[key]; else target[key] = value;
-    try { validate(next); } catch (error) { this._error.textContent = error.message; return; }
-    this._error.textContent = '';
+  _t(key, ...args) {
+    const language = String(this._hass?.locale?.language || this._hass?.language || globalThis.navigator?.language || 'en');
+    const lookup = table => key.split('.').reduce((value, part) => value?.[part], table);
+    const text = lookup(TEXT[language.toLowerCase().startsWith('de') ? 'de' : 'en']) ?? lookup(TEXT.en) ?? key;
+    return args.reduce((result, value, index) => result.replace('{' + index + '}', value), text);
+  }
+  _value(path, source = this._config) { return path.reduce((target, key) => target?.[key], source); }
+  // Apply a change, validate it and pass it to Home Assistant.
+  _update(mutate, rebuild = true) {
+    const draft = clone(this._config);
+    const next = mutate(draft) || draft;
+    try { validate(next); } catch (error) { this._showError(error.message); return false; }
+    this._showError('');
     this._config = next;
     emit(this, 'config-changed', { config: clone(next) });
     if (rebuild) this._render();
+    return true;
   }
-  _value(path) { return path.reduce((target, key) => target?.[key], this._config); }
-  _field(parent, path, label, options = {}) {
-    const value = this._value(path);
+  _set(path, value, rebuild = false) {
+    return this._update(next => {
+      let target = next;
+      for (const key of path.slice(0, -1)) {
+        if (!record(target[key]) && !Array.isArray(target[key])) target[key] = {};
+        target = target[key];
+      }
+      const key = path[path.length - 1];
+      if (value === undefined || value === null || value === '') delete target[key]; else target[key] = value;
+    }, rebuild);
+  }
+  _showError(message) { if (this._error) this._error.textContent = message; }
+  _list(next, path) {
+    let target = next;
+    for (const key of path) {
+      if (target[key] === undefined) target[key] = [];
+      target = target[key];
+    }
+    return target;
+  }
+  // ---- building blocks -------------------------------------------------
+  _field(parent, { path, selector, label, helper, value, toConfig = v => v, onChange, rebuild = false, required = false }) {
+    const current = value !== undefined || !path ? value : this._value(path);
+    const change = input => onChange ? onChange(input) : this._set(path, toConfig(input), rebuild);
+    const field = element('div', 'field');
+    if (customElements.get('ha-selector')) {
+      const node = element('ha-selector');
+      node.hass = this._hass; node.selector = selector; node.value = current;
+      node.label = label; node.required = required;
+      if (helper) node.helper = helper;
+      node.addEventListener('value-changed', event => { event.stopPropagation(); change(event.detail.value); });
+      field.append(node);
+    } else field.append(this._fallback(selector, label, helper, current, change));
+    parent.append(field);
+    return field;
+  }
+  _fallback(selector, label, helper, current, change) {
     const row = element('label', 'field');
     row.append(element('span', null, label));
+    const type = Object.keys(selector)[0];
     let input;
-    if (options.selector && customElements.get('ha-selector')) {
-      input = element('ha-selector');
-      input.hass = this._hass; input.selector = options.selector;
-      input.value = options.displayValue !== undefined ? options.displayValue : value; input.label = label;
-      input.addEventListener('value-changed', event => {
-        event.stopPropagation();
-        this._change(path, event.detail.value, options.rebuild);
-      });
-    } else if (options.choices) {
+    if (type === 'boolean') {
+      input = element('input'); input.type = 'checkbox'; input.checked = current === true;
+      input.addEventListener('change', () => change(input.checked));
+    } else if (type === 'select') {
       input = element('select');
-      for (const [key, title] of options.choices) {
-        const option = element('option', null, title); option.value = key; input.append(option);
+      for (const option of selector.select.options) {
+        const node = element('option', null, option.label); node.value = option.value; input.append(node);
       }
-      input.value = value ?? options.defaultValue ?? '';
-      input.addEventListener('change', () => this._change(path, input.value || undefined, options.rebuild));
-    } else if (options.json) {
-      input = element('textarea');
-      input.rows = 3;
-      input.value = value === undefined ? '' : JSON.stringify(value, null, 2);
+      input.value = current ?? '';
+      input.addEventListener('change', () => change(input.value));
+    } else if (type === 'number') {
+      input = element('input'); input.type = 'number';
+      input.min = String(selector.number.min ?? 0); input.step = String(selector.number.step ?? 'any');
+      input.value = current ?? '';
+      input.addEventListener('change', () => change(input.value === '' ? undefined : Number(input.value)));
+    } else if (type === 'color_rgb') {
+      input = element('input'); input.type = 'color';
+      input.value = rgbToHex(current) || '#000000';
+      input.addEventListener('change', () => change(hexToRgb(input.value)));
+    } else if (type === 'ui_action' || type === 'object') {
+      input = element('textarea'); input.rows = 3;
+      input.value = current === undefined ? '' : JSON.stringify(current, null, 2);
       input.addEventListener('change', () => {
-        try { this._change(path, input.value.trim() ? JSON.parse(input.value) : undefined, options.rebuild); }
-        catch (error) { this._error.textContent = 'Invalid JSON: ' + error.message; }
+        try { change(input.value.trim() ? JSON.parse(input.value) : undefined); } catch (error) { this._showError('JSON: ' + error.message); }
       });
     } else {
-      input = element('input');
-      input.type = options.type || 'text';
-      if (options.type === 'number') { input.min = String(options.min ?? 0); input.step = String(options.step ?? 'any'); if (options.max !== undefined) input.max = String(options.max); }
-      if (options.type === 'checkbox') input.checked = value === true;
-      else input.value = value ?? '';
-      input.addEventListener('change', () => this._change(path, options.type === 'checkbox' ? input.checked : options.type === 'number' ? (input.value === '' ? undefined : Number(input.value)) : input.value, options.rebuild));
+      input = element('input'); input.type = 'text'; input.value = current ?? '';
+      input.addEventListener('change', () => change(input.value));
     }
     row.append(input);
-    if (options.color) {
-      const picker = element('input'); picker.type = 'color';
-      picker.setAttribute('aria-label', label + ' color picker');
-      picker.value = /^#[0-9a-f]{6}$/i.test(value || '') ? value : '#3498db';
-      picker.addEventListener('change', () => { input.value = picker.value; this._change(path, picker.value); });
-      row.append(picker);
-    }
+    if (helper) row.append(element('small', 'helper', helper));
+    return row;
+  }
+  // A compact color row: shows “Default” until a color is chosen, and can be reset.
+  _color(parent, path, label) {
+    const value = this._value(path);
+    const row = element('div', 'color');
+    const text = element('div', 'color-text');
+    text.append(element('div', 'primary', label), element('div', 'secondary', typeof value === 'string' ? value : this._t('default')));
+    const swatch = element('label', 'swatch' + (value === undefined ? ' empty' : ''));
+    if (value !== undefined) swatch.style.background = value;
+    const input = element('input'); input.type = 'color';
+    input.value = hexToRgb(value) ? value : '#3498db';
+    input.setAttribute('aria-label', label);
+    input.addEventListener('change', () => this._set(path, input.value, true));
+    swatch.append(input);
+    row.append(text, swatch);
+    if (value !== undefined) row.append(this._iconButton('mdi:backup-restore', this._t('reset'), () => this._set(path, undefined, true)));
     parent.append(row);
   }
-  _button(parent, title, action) {
-    const button = element('button', null, title); button.type = 'button'; button.addEventListener('click', action); parent.append(button);
-  }
-  _action(parent, path, label) {
-    const value = this._value(path);
-    const custom = value?.action === 'menu' || value?.action === 'expand';
-    if (!custom && customElements.get('ha-selector')) {
-      const displayValue = value?.action === 'call-service'
-        ? { ...value, action: 'perform-action', perform_action: value.service, data: value.service_data || value.data }
-        : value;
-      this._field(parent, path, label, { selector: { ui_action: { actions: HA_ACTIONS } }, json: true, displayValue });
-      this._button(parent, 'Use custom action', () => this._change(path, { action: 'expand' }, true));
-    } else {
-      this._field(parent, path, label + ' (JSON)', { json: true });
-      if (customElements.get('ha-selector')) this._button(parent, 'Use Home Assistant action selector', () => this._change(path, { action: 'none' }, true));
-    }
-  }
-  _items(parent, path, outer) {
-    const items = this._value(path) || [];
-    items.forEach((item, index) => {
-      const itemPath = [...path, index];
-      const panel = element('details');
-      panel.setAttribute('data-item-path', JSON.stringify(itemPath));
-      panel.open = this._openItemPanels?.has(JSON.stringify(itemPath)) || false;
-      panel.append(element('summary', null, (index + 1) + '. ' + (item.alt || item.icon || 'Menu item')));
-      this._field(panel, [...itemPath, 'icon'], 'Icon', { selector: { icon: {} } });
-      this._field(panel, [...itemPath, 'alt'], 'Label');
-      this._field(panel, [...itemPath, 'entity'], 'Entity', { selector: { entity: {} } });
-      for (const key of ['icon_color', 'background_color', 'active_color']) this._field(panel, [...itemPath, key], key, { color: true });
-      for (const key of ['close_on_action', 'haptic']) this._field(panel, [...itemPath, key], key + ' (JSON: true/false or blank to inherit)', { json: true });
-      this._action(panel, [...itemPath, own(item, 'tap_action') ? 'tap_action' : 'action'], 'Tap action');
-      this._action(panel, [...itemPath, 'hold_action'], 'Hold action');
-      this._action(panel, [...itemPath, 'double_tap_action'], 'Double-tap action');
-      for (const key of ['conditions', 'states', 'badge', 'positive_states']) this._field(panel, [...itemPath, key], key, { json: true });
-      if (!outer) {
-        const secondaryPath = [...itemPath, 'secondary'];
-        if (item.secondary) {
-          const secondary = element('details');
-          secondary.open = true;
-          secondary.append(element('summary', null, 'Own outer ring'));
-          secondary.append(element('p', null, 'With no tap action, this item opens its own ring. Set expand on any gesture to open it explicitly.'));
-          this._ring(secondary, secondaryPath, true);
-          this._button(secondary, 'Remove own outer ring', () => this._change(secondaryPath, undefined, true));
-          panel.append(secondary);
-        } else {
-          this._button(panel, 'Add own outer ring', () => {
-            const current = this._value(itemPath);
-            const next = { ...current, secondary: { items: [] } };
-            const tapKey = own(current, 'tap_action') ? 'tap_action' : 'action';
-            if (!current[tapKey] || current[tapKey].action === 'none') next[tapKey] = { action: 'expand' };
-            this._change(itemPath, next, true);
-          });
-        }
-      }
-      const actions = element('div', 'buttons');
-      if (index > 0) this._button(actions, '↑ Move up', () => { const next = [...this._value(path)]; [next[index - 1], next[index]] = [next[index], next[index - 1]]; this._change(path, next, true); });
-      if (index < items.length - 1) this._button(actions, '↓ Move down', () => { const next = [...this._value(path)]; [next[index + 1], next[index]] = [next[index], next[index + 1]]; this._change(path, next, true); });
-      this._button(actions, 'Remove', () => this._change(path, this._value(path).filter((_, i) => i !== index), true));
-      panel.append(actions); parent.append(panel);
+  _action(parent, path, key, label) {
+    const item = this._value(path);
+    const legacy = key === 'tap_action' && !own(item, 'tap_action') && own(item, 'action');
+    const value = item[legacy ? 'action' : key];
+    const supported = value === undefined || HA_ACTIONS.includes(value.action) || value.action === 'call-service';
+    const display = value?.action === 'call-service'
+      ? { ...value, action: 'perform-action', perform_action: value.service, data: value.service_data || value.data, service: undefined, service_data: undefined }
+      : value;
+    this._field(parent, {
+      label, value: display,
+      selector: supported ? { ui_action: { actions: HA_ACTIONS, default_action: 'none' } } : { object: {} },
+      onChange: input => this._update(next => {
+        const target = this._value(path, next);
+        if (key === 'tap_action') delete target.action;
+        if (input === undefined || input === null) delete target[key]; else target[key] = input;
+      }, false),
     });
-    this._button(parent, 'Add item', () => this._change(path, [...(this._value(path) || []), { icon: 'mdi:circle-outline', action: { action: 'none' } }], true));
   }
-  _ring(parent, path, outer) {
-    if (outer) this._field(parent, [...path, 'opacity'], 'Background opacity (0–1; default 0.8)', { type: 'number', min: 0, max: 1, step: 'any' });
-    for (const key of ['menu_background_color', 'item_background_color', 'item_active_color', 'icon_color']) this._field(parent, [...path, key], key, { color: true });
-    for (const key of ['radius', 'item_size', 'opening_angle']) this._field(parent, [...path, key], key + (key === 'opening_angle' ? ' (degrees)' : ' (px)'), { type: 'number' });
-    this._field(parent, [...path, 'positive_states'], 'Positive states (JSON)', { json: true });
-    this._items(parent, [...path, 'items'], outer);
+  _iconButton(icon, label, onClick) {
+    let button;
+    if (customElements.get('ha-icon-button')) {
+      button = element('ha-icon-button'); button.label = label;
+    } else {
+      button = element('button', 'icon-btn'); button.type = 'button';
+      button.setAttribute('aria-label', label); button.title = label;
+    }
+    const glyph = element('ha-icon'); glyph.setAttribute('icon', icon); button.append(glyph);
+    button.addEventListener('click', event => { event.stopPropagation(); onClick(); });
+    return button;
   }
+  _textButton(label, icon, onClick, className = '') {
+    const button = element('button', ('text-btn ' + className).trim()); button.type = 'button';
+    if (icon) { const glyph = element('ha-icon'); glyph.setAttribute('icon', icon); button.append(glyph); }
+    button.append(element('span', null, label));
+    button.addEventListener('click', onClick);
+    return button;
+  }
+  _panel(parent, title, key, build) {
+    const body = element('div', 'panel-body');
+    let panel;
+    if (customElements.get('ha-expansion-panel')) {
+      panel = element('ha-expansion-panel');
+      panel.header = title; panel.outlined = true; panel.expanded = this._panels.has(key);
+      panel.addEventListener('expanded-changed', event => {
+        if (event.target !== panel) return;
+        if (event.detail.expanded) this._panels.add(key); else this._panels.delete(key);
+      });
+      panel.append(body);
+    } else {
+      panel = element('details', 'panel'); panel.open = this._panels.has(key);
+      panel.addEventListener('toggle', () => { if (panel.open) this._panels.add(key); else this._panels.delete(key); });
+      panel.append(element('summary', null, title), body);
+    }
+    panel.setAttribute('data-panel', key);
+    build(body);
+    parent.append(panel);
+  }
+  // ---- descriptions ----------------------------------------------------
+  _name(item, index) {
+    const entity = item.entity && this._hass?.states?.[item.entity];
+    return item.alt || entity?.attributes?.friendly_name || (isGroup(item) ? this._t('group') : this._t('entry')) + ' ' + (index + 1);
+  }
+  _icon(item) {
+    return item.icon || this._hass?.states?.[item.entity]?.attributes?.icon || (isGroup(item) ? 'mdi:dots-horizontal' : 'mdi:circle-outline');
+  }
+  _describe(item) {
+    if (isGroup(item)) {
+      const count = item.items.length;
+      return count === 0 ? this._t('groupEmpty') : this._t('group') + ' · ' + (count === 1 ? this._t('groupCountOne') : this._t('groupCount', count));
+    }
+    const action = tapOf(item) || { action: 'none' };
+    const target = action.navigation_path || action.perform_action || action.service || '';
+    const text = TEXT.en.action[action.action] ? this._t('action.' + action.action, target) : action.action;
+    const entity = action.entity || item.entity;
+    return entity ? text + ' · ' + entity : text;
+  }
+  // ---- views -----------------------------------------------------------
   _render() {
     if (!this._config) return;
-    this._openItemPanels = new Set([...this.shadowRoot.querySelectorAll('details[data-item-path][open]')].map(panel => panel.getAttribute('data-item-path')));
-    const style = element('style', null, ':host{display:block}.field{display:grid;gap:4px;margin:8px 0}input,select,textarea,button{font:inherit;color:var(--primary-text-color);background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:6px;padding:8px;box-sizing:border-box;max-width:100%}input[type=checkbox]{width:auto;justify-self:start}textarea{width:100%}button{cursor:pointer}details{padding:10px;border:1px solid var(--divider-color);border-radius:8px;margin:8px 0}summary{cursor:pointer;font-weight:600}.buttons{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.error{color:var(--error-color)}');
-    const root = element('div');
-    this._error = element('div', 'error'); this._error.setAttribute('role', 'alert'); root.append(this._error);
-    this._field(root, ['json_config'], 'External JSON URL');
-    this._field(root, ['icon'], 'Main icon', { selector: { icon: {} } });
-    this._field(root, ['close_icon'], 'Close icon', { selector: { icon: {} } });
-    this._field(root, ['position'], 'Position', { choices: [['', 'Legacy left setting'], ...POSITIONS.map(value => [value, value])] });
-    this._field(root, ['left'], 'Legacy left position', { type: 'checkbox' });
-    for (const key of ['button_color']) this._field(root, [key], key, { color: true });
-    for (const key of ['button_size', 'offset_x', 'offset_y', 'auto_close']) this._field(root, [key], key + (key === 'auto_close' ? ' (ms)' : ' (px)'), { type: 'number' });
-    for (const key of ['safe_area', 'close_on_action', 'haptic']) this._field(root, [key], key, { type: 'checkbox' });
-    const gestures = element('details'); gestures.append(element('summary', null, 'Main button actions'));
-    for (const key of ['tap_action', 'hold_action', 'double_tap_action']) this._action(gestures, [key], key);
-    root.append(gestures);
-    const inner = element('details'); inner.open = true; inner.append(element('summary', null, 'Inner ring'));
-    this._ring(inner, [], false); root.append(inner);
-    const outer = element('details'); outer.open = Boolean(this._config.secondary); outer.append(element('summary', null, 'Outer ring'));
-    if (this._config.secondary) {
-      this._field(outer, ['secondary', 'open'], 'Opening mode', { choices: [['auto', 'Together with inner ring'], ['manual', 'Expand action']], defaultValue: 'auto' });
-      this._field(outer, ['secondary', 'swipe_to_expand'], 'Swipe inward to open outer ring', { type: 'checkbox' });
-      this._ring(outer, ['secondary'], true);
-      this._button(outer, 'Remove outer ring', () => this._change(['secondary'], undefined, true));
-    } else this._button(outer, 'Add outer ring', () => this._change(['secondary'], { open: 'auto', items: [] }, true));
-    root.append(outer);
-    this.shadowRoot.replaceChildren(style, root);
+    const root = element('div', 'editor');
+    this._error = element('div', 'error'); this._error.setAttribute('role', 'alert');
+    root.append(this._error);
+    this._previewNode = null;
+    if (this._view) this._renderEntry(root); else this._renderMain(root);
+    this.shadowRoot.replaceChildren(element('style', null, EDITOR_CSS), root);
+  }
+  _source() { return this._config.json_config !== undefined ? 'global' : this._mode || 'own'; }
+  _renderMain(root) {
+    const shared = this._source() === 'global';
+    const source = element('div', 'section');
+    source.append(element('div', 'title', this._t('source')));
+    const switcher = element('div', 'segmented'); switcher.setAttribute('role', 'radiogroup');
+    for (const mode of ['own', 'global']) {
+      const button = element('button', this._source() === mode ? 'selected' : '', this._t(mode));
+      button.type = 'button'; button.setAttribute('role', 'radio');
+      button.setAttribute('aria-checked', String(this._source() === mode));
+      button.addEventListener('click', () => this._setSource(mode));
+      switcher.append(button);
+    }
+    source.append(switcher, element('p', 'hint', this._t(shared ? 'globalHelp' : 'ownHelp')));
+    root.append(source);
+    if (shared) this._renderShared(root); else this._renderEntries(root);
+    this._panel(root, this._t(shared ? 'appearanceGlobal' : 'appearance'), 'appearance', body => this._renderAppearance(body, shared));
+    this._panel(root, this._t('behavior'), 'behavior', body => this._renderBehavior(body));
+  }
+  _setSource(mode) {
+    this._mode = mode;
+    if (mode === 'own' && this._config.json_config !== undefined) this._update(next => { delete next.json_config; });
+    else this._render();
+  }
+  _renderEntries(root) {
+    const section = element('div', 'section');
+    section.append(element('div', 'title', this._t('entries')));
+    const items = this._config.items || [];
+    if (items.length) section.append(this._tree(['items'], items, 0, true));
+    else section.append(element('p', 'hint', this._t('noEntries')));
+    const actions = element('div', 'actions');
+    actions.append(
+      this._textButton(this._t('addItem'), 'mdi:plus', () => this._add(['items'], { icon: 'mdi:gesture-tap', tap_action: { action: 'none' } })),
+      this._textButton(this._t('addGroup'), 'mdi:folder-plus-outline', () => this._add(['items'], { icon: 'mdi:dots-horizontal', items: [] })));
+    section.append(actions);
+    root.append(section);
+    if (items.length) {
+      const share = element('div', 'section');
+      const exportButton = this._textButton(this._t('export'), 'mdi:download', () => this._export(), 'plain');
+      exportButton.style.alignSelf = 'flex-start';
+      share.append(exportButton, element('p', 'hint', this._t('exportHelp')));
+      root.append(share);
+    }
+  }
+  _tree(path, items, level, editable) {
+    const container = element('div', 'list');
+    const sortable = editable && Boolean(customElements.get('ha-sortable'));
+    items.forEach((item, index) => container.append(this._row([...path, index], item, index, items.length, level, editable, sortable)));
+    if (!sortable) return container;
+    const wrapper = element('ha-sortable');
+    wrapper.handleSelector = '.handle-' + level;
+    wrapper.setAttribute('handle-selector', '.handle-' + level);
+    wrapper.append(container);
+    wrapper.addEventListener('item-moved', event => {
+      event.stopPropagation();
+      if (event.target === wrapper) this._move(path, event.detail.oldIndex, event.detail.newIndex);
+    });
+    return wrapper;
+  }
+  _row(path, item, index, count, level, editable, sortable) {
+    const entry = element('div', 'entry');
+    entry.setAttribute('data-path', JSON.stringify(path));
+    const row = element('div', 'row');
+    if (sortable) {
+      const handle = element('ha-icon', 'handle handle-' + level);
+      handle.setAttribute('icon', 'mdi:drag'); handle.title = this._t('drag');
+      row.append(handle);
+    }
+    const badge = element('div', 'row-icon' + (isGroup(item) ? ' group' : ''));
+    const glyph = element('ha-icon'); glyph.setAttribute('icon', this._icon(item)); badge.append(glyph);
+    const text = element('div', 'row-text');
+    text.append(element('div', 'primary', this._name(item, index)), element('div', 'secondary', this._describe(item)));
+    row.append(badge, text);
+    if (editable) {
+      text.setAttribute('role', 'button'); text.tabIndex = 0;
+      text.addEventListener('click', () => this._open(path));
+      text.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); this._open(path); } });
+      const parent = path.slice(0, -1);
+      if (!sortable && index > 0) row.append(this._iconButton('mdi:arrow-up', this._t('moveUp'), () => this._move(parent, index, index - 1)));
+      if (!sortable && index < count - 1) row.append(this._iconButton('mdi:arrow-down', this._t('moveDown'), () => this._move(parent, index, index + 1)));
+      row.append(this._iconButton('mdi:pencil', this._t('edit'), () => this._open(path)),
+        this._iconButton('mdi:delete-outline', this._t('remove'), () => this._remove(path)));
+    }
+    entry.append(row);
+    if (isGroup(item) && level === 0) {
+      const children = element('div', 'children');
+      if (item.items.length) children.append(this._tree([...path, 'items'], item.items, 1, editable));
+      if (editable) {
+        const add = this._textButton(this._t('addChild'), 'mdi:plus', () => this._add([...path, 'items'], { icon: 'mdi:gesture-tap', tap_action: { action: 'none' } }), 'plain');
+        add.style.alignSelf = 'flex-start';
+        children.append(add);
+      }
+      entry.append(children);
+    }
+    return entry;
+  }
+  _open(path) { this._view = path; this._render(); this.scrollIntoView?.({ block: 'nearest' }); }
+  _add(path, item) {
+    let index;
+    if (this._update(next => { const items = this._list(next, path); index = items.length; items.push(item); }, false)) this._open([...path, index]);
+  }
+  _remove(path) {
+    this._update(next => { this._value(path.slice(0, -1), next).splice(path[path.length - 1], 1); }, false);
+    this._view = null;
+    this._render();
+  }
+  _move(path, from, to) {
+    if (from === to) { this._render(); return; }
+    this._update(next => {
+      const items = this._value(path, next);
+      items.splice(to, 0, items.splice(from, 1)[0]);
+    });
+  }
+  _relocate(path, target) {
+    const destination = target === 'main' ? ['items'] : ['items', Number(target), 'items'];
+    if (JSON.stringify(destination) === JSON.stringify(path.slice(0, -1))) return;
+    let index;
+    this._update(next => {
+      const [item] = this._value(path.slice(0, -1), next).splice(path[path.length - 1], 1);
+      // Removing an entry from the main menu can shift the index of the target group.
+      const shifted = target !== 'main' && path.length === 2 && path[1] < Number(target) ? ['items', Number(target) - 1, 'items'] : destination;
+      const items = this._list(next, shifted);
+      index = items.length; items.push(item);
+      destination.splice(0, destination.length, ...shifted);
+    }, false);
+    this._view = [...destination, index];
+    this._render();
+  }
+  _export() {
+    const data = clone(this._config);
+    delete data.type; delete data.json_config;
+    const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2) + '\n'], { type: 'application/json' }));
+    const link = element('a'); link.href = url; link.download = 'circle-menu.json';
+    this.shadowRoot.append(link); link.click(); link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  // ---- shared file -----------------------------------------------------
+  _renderShared(root) {
+    this._mode = 'global';
+    const section = element('div', 'section');
+    this._field(section, {
+      label: this._t('url'), helper: this._t('urlHelp'), selector: { text: {} }, value: this._config.json_config ?? '',
+      onChange: value => {
+        this._set(['json_config'], typeof value === 'string' ? value.trim() : undefined);
+        clearTimeout(this._previewTimer);
+        this._previewTimer = setTimeout(() => this._renderPreview(), 500);
+      },
+    });
+    if (this._config.items !== undefined) {
+      const notice = element('div', 'notice');
+      notice.append(element('div', null, this._t('overrideWarn')));
+      const keep = this._textButton(this._t('removeOverride'), null, () => this._update(next => { delete next.items; }), 'plain');
+      keep.style.marginTop = '4px';
+      notice.append(keep);
+      section.append(notice);
+    }
+    this._previewNode = element('div', 'section');
+    section.append(this._previewNode);
+    root.append(section);
+    this._renderPreview();
+  }
+  _renderPreview() {
+    const node = this._previewNode;
+    if (!node) return;
+    const url = this._config.json_config;
+    node.replaceChildren();
+    if (!url) { node.append(element('p', 'hint', this._t('enterUrl'))); return; }
+    if (!this._remote.has(url)) this._fetchRemote(url);
+    const remote = this._remote.get(url);
+    if (remote.status === 'loading') { node.append(element('p', 'hint', this._t('loading'))); return; }
+    if (remote.status === 'error') {
+      node.append(element('p', 'hint problem', this._t('loadError', remote.error)));
+      const retry = this._textButton(this._t('retry'), 'mdi:refresh', () => { this._remote.delete(url); this._renderPreview(); }, 'plain');
+      retry.style.alignSelf = 'flex-start';
+      node.append(retry);
+      return;
+    }
+    node.append(element('div', 'title', this._t('preview')));
+    const items = remote.config.items || [];
+    node.append(items.length ? this._tree(['items'], items, 0, false) : element('p', 'hint', this._t('noEntries')));
+    const adopt = this._textButton(this._t('adopt'), 'mdi:content-copy', () => {
+      this._mode = 'own';
+      this._update(next => { const merged = { ...clone(remote.config), ...next }; delete merged.json_config; return merged; });
+    }, 'plain');
+    adopt.style.alignSelf = 'flex-start';
+    node.append(adopt, element('p', 'hint', this._t('adoptHelp')));
+  }
+  _fetchRemote(url) {
+    this._remote.set(url, { status: 'loading' });
+    fetch(url, { cache: 'no-store' })
+      .then(response => { if (!response.ok) throw new Error('HTTP ' + response.status); return response.json(); })
+      .then(json => this._remote.set(url, { status: 'ok', config: validate(migrate(json)) }))
+      .catch(error => this._remote.set(url, { status: 'error', error: error.message || String(error) }))
+      .then(() => { if (this._config?.json_config === url) this._renderPreview(); });
+  }
+  // ---- card options ----------------------------------------------------
+  _renderAppearance(body, shared) {
+    if (shared) body.append(element('p', 'hint', this._t('appearanceGlobalHelp')));
+    const position = this._config.position || (this._config.left ? 'bottom-left' : this._config.left === false || !shared ? 'bottom-right' : undefined);
+    this._field(body, {
+      label: this._t('position'), value: position, required: !shared,
+      selector: { select: { mode: 'dropdown', options: POSITIONS.map(value => ({ value, label: this._t(value) })) } },
+      onChange: value => this._update(next => { delete next.left; if (value) next.position = value; else delete next.position; }, false),
+    });
+    this._field(body, { path: ['icon'], label: this._t('mainIcon'), selector: { icon: {} } });
+    this._color(body, ['button_color'], this._t('buttonColor'));
+    this._color(body, ['menu_background_color'], this._t('menuColor'));
+    this._color(body, ['outer_background_color'], this._t('outerColor'));
+  }
+  _renderBehavior(body) {
+    const delay = this._config.auto_close;
+    this._field(body, {
+      label: this._t('autoClose'), helper: this._t('autoCloseHelp'),
+      value: typeof delay === 'number' && delay > 0 ? delay / 1000 : undefined,
+      selector: { number: { min: 0, max: 600, step: 1, mode: 'box', unit_of_measurement: 's' } },
+      onChange: value => this._set(['auto_close'], typeof value === 'number' && value > 0 ? Math.round(value * 1000) : undefined),
+    });
+    this._field(body, { path: ['close_on_action'], label: this._t('closeAfter'), selector: { boolean: {} }, toConfig: value => value === true ? true : undefined });
+  }
+  _renderEntry(root) {
+    const path = this._view;
+    const item = this._value(path);
+    const group = isGroup(item);
+    const header = element('div', 'header');
+    header.append(this._iconButton('mdi:arrow-left', this._t('back'), () => { this._view = null; this._render(); }),
+      element('div', 'title', this._name(item, path[path.length - 1])));
+    root.append(header);
+    const main = element('div', 'section');
+    if (group) main.append(element('p', 'hint', this._t('groupHint')));
+    this._field(main, { path: [...path, 'alt'], label: this._t('name'), selector: { text: {} } });
+    this._field(main, { path: [...path, 'icon'], label: this._t('icon'), selector: { icon: {} } });
+    this._field(main, { path: [...path, 'entity'], label: this._t('entity'), helper: this._t('entityHelp'), selector: { entity: {} } });
+    if (group) this._color(main, [...path, 'color'], this._t('subColor'));
+    else this._action(main, path, 'tap_action', this._t('tap'));
+    const groups = (this._config.items || []).map((entry, index) => [entry, index]).filter(([entry]) => isGroup(entry));
+    if (!group && groups.length) {
+      this._field(main, {
+        label: this._t('location'), value: path.length > 2 ? String(path[1]) : 'main', required: true,
+        selector: { select: { mode: 'dropdown', options: [{ value: 'main', label: this._t('mainLevel') },
+          ...groups.map(([entry, index]) => ({ value: String(index), label: this._t('inGroup', this._name(entry, index)) }))] } },
+        onChange: value => value && this._relocate(path, value),
+      });
+    }
+    root.append(main);
+    this._panel(root, this._t('more'), 'entry-more', body => {
+      this._action(body, path, 'hold_action', this._t('hold'));
+      this._action(body, path, 'double_tap_action', this._t('double'));
+      this._color(body, [...path, 'icon_color'], this._t('iconColor'));
+      this._color(body, [...path, 'background_color'], this._t('background'));
+      this._color(body, [...path, 'active_color'], this._t('activeColor'));
+      if (!group) {
+        const close = item.close_on_action;
+        this._field(body, {
+          label: this._t('closeOnAction'), value: close === true ? 'yes' : close === false ? 'no' : 'inherit', required: true,
+          selector: { select: { mode: 'dropdown', options: ['inherit', 'yes', 'no'].map(value => ({ value, label: this._t(value) })) } },
+          onChange: value => this._set([...path, 'close_on_action'], value === 'yes' ? true : value === 'no' ? false : undefined),
+        });
+      }
+      this._field(body, { path: [...path, 'states'], label: this._t('states'), selector: { object: {} } });
+      this._field(body, { path: [...path, 'conditions'], label: this._t('conditions'), selector: { object: {} } });
+      this._field(body, { path: [...path, 'badge'], label: this._t('badge'), selector: { object: {} } });
+    });
+    const remove = this._textButton(this._t(group ? 'deleteGroup' : 'deleteItem'), 'mdi:delete-outline', () => this._remove(path), 'danger plain');
+    remove.style.alignSelf = 'flex-start';
+    root.append(remove);
   }
 }
 if (!customElements.get('circle-menu-card')) customElements.define('circle-menu-card', CircleMenuCard);
